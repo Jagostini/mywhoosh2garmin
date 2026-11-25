@@ -3,10 +3,10 @@ module mywhoosh2garmin
 go 1.26.0
 
 require (
-	fyne.io/fyne/v2 v2.8.2
+	fyne.io/fyne/v2 v2.8.3
 	github.com/dghubble/oauth1 v0.7.3
 	github.com/google/uuid v1.6.0
-	github.com/muktihari/fit v0.28.6
+	github.com/muktihari/fit v0.28.7
 )
 
 require (
