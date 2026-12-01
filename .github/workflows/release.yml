@@ -29,7 +29,7 @@ jobs:
           printf 'package main\n\nfunc init() { appVersion = "%s" }\n' "$V" > version_gen.go
           echo "APP_VERSION=$V" >> "$GITHUB_ENV"
           cat version_gen.go
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Install build deps
@@ -57,7 +57,7 @@ jobs:
           printf 'package main\n\nfunc init() { appVersion = "%s" }\n' "$V" > version_gen.go
           echo "APP_VERSION=$V" >> "$GITHUB_ENV"
           cat version_gen.go
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Install build deps
@@ -93,7 +93,7 @@ jobs:
           printf 'package main\n\nfunc init() { appVersion = "%s" }\n' "$V" > version_gen.go
           echo "APP_VERSION=$V" >> "$GITHUB_ENV"
           cat version_gen.go
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Build macOS arm64
@@ -152,7 +152,7 @@ jobs:
           printf 'package main\n\nfunc init() { appVersion = "%s" }\n' "$V" > version_gen.go
           echo "APP_VERSION=$V" >> "$GITHUB_ENV"
           cat version_gen.go
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - uses: actions/setup-java@v6
