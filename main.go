@@ -381,8 +381,60 @@ func main() {
 		return n
 	}
 
+	// Per-session choice of what to upload. By default every session that is
+	// not on Garmin yet is ticked; the user can untick any, or tick one that
+	// is already marked as synchronised to send it again.
+	var selMu sync.Mutex
+	selected := map[string]bool{}
+	seen := map[string]bool{}
+	var currentActs []mywhoosh.Activity // UI thread only
+
+	isSelected := func(id string) bool {
+		selMu.Lock()
+		defer selMu.Unlock()
+		return selected[id]
+	}
+	setSelected := func(id string, v bool) {
+		selMu.Lock()
+		selected[id] = v
+		selMu.Unlock()
+	}
+	countSelected := func(acts []mywhoosh.Activity) int {
+		n := 0
+		for _, act := range acts {
+			if isSelected(act.ID) {
+				n++
+			}
+		}
+		return n
+	}
+
+	// applyPill must run on the UI thread.
+	applyPill := func(acts []mywhoosh.Activity) {
+		switch sel, unsynced := countSelected(acts), countUnsynced(acts); {
+		case sel > 0:
+			setPill(pendingPill, plural(sel, "séance à envoyer", "séances à envoyer"), widget.HighImportance)
+		case unsynced > 0:
+			setPill(pendingPill, "Aucune séance choisie", widget.WarningImportance)
+		default:
+			setPill(pendingPill, "À jour", widget.SuccessImportance)
+		}
+	}
+	updatePendingPill := func(acts []mywhoosh.Activity) {
+		fyne.Do(func() { applyPill(acts) })
+	}
+
 	renderActivities := func(acts []mywhoosh.Activity) {
 		fyne.Do(func() {
+			currentActs = acts
+			selMu.Lock()
+			for _, act := range acts {
+				if !seen[act.ID] {
+					seen[act.ID] = true
+					selected[act.ID] = !tracker.IsSynced(act.ID)
+				}
+			}
+			selMu.Unlock()
 			activityBox.RemoveAll()
 			if len(acts) == 0 {
 				activityBox.Add(widget.NewLabel("Aucune activité sur les 10 derniers jours."))
@@ -404,7 +456,14 @@ func main() {
 				}
 				info := widget.NewLabel(details)
 				info.Wrapping = fyne.TextWrapWord
-				activityBox.Add(container.NewBorder(nil, nil, nil, widget.NewLabel(status), info))
+				id := act.ID
+				check := widget.NewCheck("", func(v bool) {
+					setSelected(id, v)
+					applyPill(acts)
+				})
+				check.Checked = isSelected(id)
+				check.Refresh()
+				activityBox.Add(container.NewBorder(nil, nil, check, widget.NewLabel(status), info))
 			}
 			activityBox.Refresh()
 
@@ -420,17 +479,6 @@ func main() {
 			exportSelect.Options = labels
 			exportSelect.ClearSelected()
 			exportSelect.Refresh()
-		})
-	}
-
-	updatePendingPill := func(acts []mywhoosh.Activity) {
-		n := countUnsynced(acts)
-		fyne.Do(func() {
-			if n > 0 {
-				setPill(pendingPill, plural(n, "nouvelle", "nouvelles"), widget.HighImportance)
-			} else {
-				setPill(pendingPill, "À jour", widget.SuccessImportance)
-			}
 		})
 	}
 
@@ -638,9 +686,14 @@ func main() {
 
 			var todo []mywhoosh.Activity
 			for _, act := range acts {
-				if !tracker.IsSynced(act.ID) {
+				if isSelected(act.ID) {
 					todo = append(todo, act)
 				}
+			}
+			if len(todo) == 0 && countUnsynced(acts) > 0 {
+				setBtn(stateIdle, 0, "Synchroniser", "")
+				setSummary("Cochez au moins une séance dans la liste (Choisir les séances).")
+				return
 			}
 
 			sent, dup, failed := 0, 0, 0
@@ -657,8 +710,10 @@ func main() {
 					switch uploadOne(client, act) {
 					case outcomeSent:
 						sent++
+						setSelected(act.ID, false)
 					case outcomeDuplicate:
 						dup++
+						setSelected(act.ID, false)
 					default:
 						failed++
 					}
@@ -722,14 +777,31 @@ func main() {
 
 	// --- Journal / activities panel ---------------------------------------
 	details := container.NewVBox(
-		widget.NewRichTextFromMarkdown("### Activités (10 derniers jours)"),
+		widget.NewRichTextFromMarkdown("### Séances (10 derniers jours)"),
+		widget.NewLabelWithStyle("Cochez les séances à envoyer vers Garmin.", fyne.TextAlignLeading, fyne.TextStyle{Italic: true}),
+		container.NewGridWithColumns(2,
+			widget.NewButton("Tout cocher", func() {
+				for _, act := range currentActs {
+					setSelected(act.ID, true)
+				}
+				renderActivities(currentActs)
+				updatePendingPill(currentActs)
+			}),
+			widget.NewButton("Tout décocher", func() {
+				for _, act := range currentActs {
+					setSelected(act.ID, false)
+				}
+				renderActivities(currentActs)
+				updatePendingPill(currentActs)
+			}),
+		),
 		activityBox,
 		widget.NewSeparator(),
 		widget.NewRichTextFromMarkdown("### Journal"),
 		logScroll,
 	)
 	details.Hide()
-	toggle := widget.NewButton("Afficher le journal", nil)
+	toggle := widget.NewButton("Choisir les séances / journal", nil)
 	toggle.Importance = widget.LowImportance
 
 	// --- Main view ------------------------------------------------------------
@@ -759,10 +831,10 @@ func main() {
 	toggle.OnTapped = func() {
 		if details.Visible() {
 			details.Hide()
-			toggle.SetText("Afficher le journal")
+			toggle.SetText("Choisir les séances / journal")
 		} else {
 			details.Show()
-			toggle.SetText("Masquer le journal")
+			toggle.SetText("Masquer les séances / journal")
 		}
 		relayout()
 	}
@@ -773,7 +845,7 @@ func main() {
 				toggle.Hide()
 			} else {
 				details.Hide()
-				toggle.SetText("Afficher le journal")
+				toggle.SetText("Choisir les séances / journal")
 				toggle.Show()
 			}
 			relayout()
