@@ -1,0 +1,57 @@
+name: Cleanup artifacts
+
+# Keeps the storage small: only the newest official build (latest tag) and
+# the newest build of each open pull request survive. Everything else is
+# deleted. Normally that leaves two APKs: one release, one dev.
+on:
+  workflow_run:
+    workflows: ["Build & Release"]
+    types: [completed]
+  pull_request:
+    types: [closed]
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Only list what would be deleted'
+        type: boolean
+        default: false
+
+permissions:
+  actions: write
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: cleanup-artifacts
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Delete stale artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$REPO/actions/artifacts?per_page=100" --jq '.artifacts[]' | jq -s . > artifacts.json
+          TAGS=$(gh api --paginate "repos/$REPO/git/matching-refs/tags" --jq '.[].ref | sub("^refs/tags/"; "")' | jq -R . | jq -s -c .)
+          OPEN=$(gh api --paginate "repos/$REPO/pulls?state=open&per_page=100" --jq '.[].head.ref' | jq -R . | jq -s -c .)
+          echo "Tags: $TAGS"
+          echo "Open PR branches: $OPEN"
+          echo "Artifacts found: $(jq length artifacts.json)"
+          IDS=$(jq -r --argjson tags "$TAGS" --argjson open "$OPEN" -f .github/scripts/artifacts-to-delete.jq artifacts.json)
+          if [ -z "$IDS" ]; then echo "Nothing to delete."; exit 0; fi
+          echo "To delete: $(echo "$IDS" | wc -l)"
+          for id in $IDS; do
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "[dry-run] would delete artifact $id"
+            else
+              gh api -X DELETE "repos/$REPO/actions/artifacts/$id" --silent && echo "deleted $id"
+            fi
+          done
